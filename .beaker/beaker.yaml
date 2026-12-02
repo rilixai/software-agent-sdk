@@ -1,0 +1,16 @@
+# Beaker configuration for OpenHands software-agent-sdk on MultiVerse v1.1.0.
+# Safe to commit; never place secret values in this file.
+default_integration: openhands-multiverse
+config_defaults:
+  extra:
+    agent_model: openai:gpt-6-luna
+    user_simulator_model: openai:gpt-6-luna
+    verifier_votes: 1
+integrations:
+  openhands-multiverse:
+    entrypoint: beaker_integration:integration
+    package_import_root: .beaker
+    source_dir: .
+    scorer_model: openai:gpt-6-luna
+    required_env: []
+    environment_base: debian_slim:3.12

@@ -106,6 +106,7 @@ class ResponseDispatchMixin:
                 list[ThinkingBlock | RedactedThinkingBlock] | None
             ) = None,
             responses_reasoning_item: ReasoningItemModel | None = None,
+            responses_output_items: list[dict[str, object]] | None = None,
         ) -> ActionEvent | None: ...
 
         def _execute_actions(
@@ -172,6 +173,9 @@ class ResponseDispatchMixin:
                 responses_reasoning_item=(
                     message.responses_reasoning_item if i == 0 else None
                 ),
+                responses_output_items=(
+                    message.responses_output_items if i == 0 else None
+                ),
             )
             if action_event is None:
                 continue
@@ -221,6 +225,9 @@ class ResponseDispatchMixin:
                 thinking_blocks=(list(message.thinking_blocks) if i == 0 else []),
                 responses_reasoning_item=(
                     message.responses_reasoning_item if i == 0 else None
+                ),
+                responses_output_items=(
+                    message.responses_output_items if i == 0 else None
                 ),
             )
             if action_event is None:

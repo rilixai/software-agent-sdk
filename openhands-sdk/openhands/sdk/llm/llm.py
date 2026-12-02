@@ -2761,6 +2761,12 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
             for m in msgs:
                 if m.role == "assistant" and m.responses_reasoning_item is not None:
                     m.responses_reasoning_item = None
+                if m.role == "assistant" and m.responses_output_items:
+                    m.responses_output_items = [
+                        item
+                        for item in m.responses_output_items
+                        if item.get("type") != "reasoning"
+                    ]
         return msgs
 
     def _build_responses_payload(

@@ -240,6 +240,10 @@ class Message(BaseModel):
         default=None,
         description="OpenAI Responses reasoning item from model output",
     )
+    responses_output_items: list[dict[str, Any]] | None = Field(
+        default=None,
+        description="Ordered OpenAI Responses output items for exact replay",
+    )
 
     # Deprecated fields that were moved to to_chat_dict() parameters.
     # These are silently removed for backward compatibility when loading old events.
@@ -551,6 +555,7 @@ class Message(BaseModel):
         assistant_text_parts: list[str] = []
         tool_calls: list[MessageToolCall] = []
         responses_reasoning_item: ReasoningItemModel | None = None
+        responses_output_items: list[dict[str, Any]] = []
 
         # Helper to access fields from typed Pydantic objects, generic
         # litellm base objects (BaseLiteLLMOpenAIResponseObject), or dicts.
@@ -559,8 +564,33 @@ class Message(BaseModel):
                 return obj.get(key, default)
             return getattr(obj, key, default)
 
+        def _snapshot(obj: Any) -> Any:
+            if isinstance(obj, dict):
+                return {key: _snapshot(value) for key, value in obj.items()}
+            if isinstance(obj, (list, tuple)):
+                return [_snapshot(value) for value in obj]
+            model_dump = getattr(obj, "model_dump", None)
+            if callable(model_dump):
+                return model_dump(mode="json", exclude_none=True)
+            values = getattr(obj, "__dict__", None)
+            if isinstance(values, dict):
+                return {
+                    key: _snapshot(value)
+                    for key, value in values.items()
+                    if not key.startswith("_")
+                }
+            return obj
+
         for item in output or []:
             item_type = _get(item, "type")
+            replay_item = _snapshot(item)
+            if isinstance(replay_item, dict):
+                if item_type == "function_call":
+                    # Keep provider metadata, but canonical tool_calls alone own
+                    # the executable name and arguments after validation.
+                    replay_item.pop("name", None)
+                    replay_item.pop("arguments", None)
+                responses_output_items.append(replay_item)
 
             if (
                 isinstance(item, (GenericResponseOutputItem, ResponseOutputMessage))
@@ -572,12 +602,15 @@ class Message(BaseModel):
                     part_text = _get(part, "text")
                     if part_type == "output_text" and part_text:
                         assistant_text_parts.append(part_text)
+                    elif part_type == "refusal" and _get(part, "refusal"):
+                        assistant_text_parts.append(_get(part, "refusal"))
             elif (
                 isinstance(item, (OutputFunctionToolCall, ResponseFunctionToolCall))
                 and item_type == "function_call"
             ):
                 tc = MessageToolCall.from_responses_function_call(item)
                 tool_calls.append(tc)
+                replay_item["call_id"] = tc.id
             elif item_type == "function_call":
                 # Handle generic objects (e.g., BaseLiteLLMOpenAIResponseObject
                 # from streaming) or dicts with function_call type
@@ -590,6 +623,7 @@ class Message(BaseModel):
                     origin="responses",
                 )
                 tool_calls.append(tc)
+                replay_item["call_id"] = tc.id
             elif item_type == "reasoning":
                 if isinstance(item, ResponseReasoningItem):
                     # Typed path: preserves type narrowing for standard API
@@ -619,6 +653,7 @@ class Message(BaseModel):
             content=[TextContent(text=assistant_text)] if assistant_text else [],
             tool_calls=tool_calls or None,
             responses_reasoning_item=responses_reasoning_item,
+            responses_output_items=responses_output_items or None,
         )
 
 

@@ -37,6 +37,10 @@ class ActionEvent(LLMConvertibleEvent):
     responses_reasoning_item: ReasoningItemModel | None = Field(
         default=None, description="OpenAI Responses reasoning item from model output"
     )
+    responses_output_items: list[dict[str, object]] | None = Field(
+        default=None,
+        description="Ordered OpenAI Responses output items for exact replay",
+    )
     action: Action | None = Field(
         default=None,
         description="Single tool call returned by LLM (None when non-executable)",
@@ -141,6 +145,7 @@ class ActionEvent(LLMConvertibleEvent):
             reasoning_content=self.reasoning_content,
             thinking_blocks=self.thinking_blocks,
             responses_reasoning_item=self.responses_reasoning_item,
+            responses_output_items=self.responses_output_items,
         )
 
     def __str__(self) -> str:

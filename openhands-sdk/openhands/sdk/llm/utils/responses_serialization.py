@@ -74,6 +74,24 @@ def _build_user_content_items(
 
 def _assistant_to_responses_items(message: Message) -> list[dict[str, Any]]:
     """Convert assistant message to Responses API format."""
+    if message.responses_output_items:
+        tool_calls_by_id = {
+            tool_call.id: tool_call.to_responses_dict()
+            for tool_call in message.tool_calls or []
+        }
+        items = []
+        for item in message.responses_output_items:
+            replay_item = dict(item)
+            if item.get("type") == "function_call":
+                call_id = item.get("call_id")
+                canonical = tool_calls_by_id.pop(call_id, None)
+                if canonical is None:
+                    continue
+                replay_item.update(canonical)
+            items.append(replay_item)
+        items.extend(tool_calls_by_id.values())
+        return items
+
     items: list[dict[str, Any]] = []
 
     reasoning_item = _build_reasoning_item(message.responses_reasoning_item)

@@ -108,7 +108,10 @@ class LLMConvertibleEvent(Event, ABC):
     def events_to_messages(events: list["LLMConvertibleEvent"]) -> list[Message]:
         """Convert event stream to LLM message stream, handling multi-action batches"""
         # TODO: We should add extensive tests for this
-        from openhands.sdk.event.llm_convertible import ActionEvent
+        from openhands.sdk.event.llm_convertible import (
+            ActionEvent,
+            ObservationBaseEvent,
+        )
 
         messages = []
         i = 0
@@ -117,20 +120,33 @@ class LLMConvertibleEvent(Event, ABC):
             event = events[i]
 
             if isinstance(event, ActionEvent):
-                # Collect all ActionEvents from same LLM response
-                # This happens when function calling happens
+                # Collect all ActionEvents from the same LLM response even
+                # when their observations are interleaved.
                 batch_events: list[ActionEvent] = [event]
+                batch_observations: list[tuple[int, ObservationBaseEvent]] = []
+                batch_call_ids = {event.tool_call_id}
                 response_id = event.llm_response_id
 
                 # Look ahead for related events
                 j = i + 1
-                while j < len(events) and isinstance(events[j], ActionEvent):
-                    event = events[j]
-                    assert isinstance(event, ActionEvent)  # for type checker
-                    if event.llm_response_id != response_id:
+                while response_id and j < len(events):
+                    candidate = events[j]
+                    if isinstance(candidate, ActionEvent):
+                        if candidate.llm_response_id != response_id:
+                            break
+                        batch_events.append(candidate)
+                        batch_call_ids.add(candidate.tool_call_id)
+                        j += 1
+                        continue
+                    if (
+                        isinstance(candidate, ObservationBaseEvent)
+                        and candidate.tool_call_id in batch_call_ids
+                    ):
+                        batch_observations.append((j, candidate))
+                        j += 1
+                        continue
+                    else:
                         break
-                    batch_events.append(event)
-                    j += 1
 
                 # Create combined message for the response
                 msg = _combine_action_events(batch_events)
@@ -140,6 +156,21 @@ class LLMConvertibleEvent(Event, ABC):
                     )
                 else:
                     messages.append(msg)
+
+                # Tool responses bind by call ID. Preserve the assistant's
+                # declared call order even when a rejected call emitted its
+                # error before a valid sibling completed execution.
+                call_order = {
+                    action.tool_call_id: rank
+                    for rank, action in enumerate(batch_events)
+                }
+                batch_observations.sort(
+                    key=lambda item: (call_order[item[1].tool_call_id], item[0])
+                )
+                messages.extend(
+                    observation.to_llm_message()
+                    for _, observation in batch_observations
+                )
                 i = j
             else:
                 # Regular event - direct conversion
@@ -190,4 +221,6 @@ def _combine_action_events(events: list["ActionEvent"]) -> Message:
         tool_calls=[event.tool_call for event in events],
         reasoning_content=events[0].reasoning_content,  # Shared reasoning content
         thinking_blocks=events[0].thinking_blocks,  # Shared thinking blocks
+        responses_reasoning_item=events[0].responses_reasoning_item,
+        responses_output_items=events[0].responses_output_items,
     )

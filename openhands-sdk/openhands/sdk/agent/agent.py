@@ -1118,6 +1118,7 @@ class Agent(CriticMixin, ResponseDispatchMixin, AgentBase):
         reasoning_content: str | None = None,
         thinking_blocks: list[ThinkingBlock | RedactedThinkingBlock] | None = None,
         responses_reasoning_item: ReasoningItemModel | None = None,
+        responses_output_items: list[dict[str, object]] | None = None,
     ) -> None:
         try:
             json.loads(tool_call.arguments)
@@ -1139,6 +1140,7 @@ class Agent(CriticMixin, ResponseDispatchMixin, AgentBase):
             reasoning_content=reasoning_content,
             thinking_blocks=thinking_blocks or [],
             responses_reasoning_item=responses_reasoning_item,
+            responses_output_items=responses_output_items,
             tool_call=tool_call,
             tool_name=tool_call.name,
             tool_call_id=tool_call.id,
@@ -1166,6 +1168,7 @@ class Agent(CriticMixin, ResponseDispatchMixin, AgentBase):
         reasoning_content: str | None = None,
         thinking_blocks: list[ThinkingBlock | RedactedThinkingBlock] | None = None,
         responses_reasoning_item: ReasoningItemModel | None = None,
+        responses_output_items: list[dict[str, object]] | None = None,
     ) -> ActionEvent | None:
         """Converts a tool call into an ActionEvent, validating arguments.
 
@@ -1206,6 +1209,7 @@ class Agent(CriticMixin, ResponseDispatchMixin, AgentBase):
                     reasoning_content=reasoning_content,
                     thinking_blocks=thinking_blocks,
                     responses_reasoning_item=responses_reasoning_item,
+                    responses_output_items=responses_output_items,
                 )
                 return
 
@@ -1262,6 +1266,7 @@ class Agent(CriticMixin, ResponseDispatchMixin, AgentBase):
                 reasoning_content=reasoning_content,
                 thinking_blocks=thinking_blocks,
                 responses_reasoning_item=responses_reasoning_item,
+                responses_output_items=responses_output_items,
             )
             return
 
@@ -1272,6 +1277,7 @@ class Agent(CriticMixin, ResponseDispatchMixin, AgentBase):
             reasoning_content=reasoning_content,
             thinking_blocks=thinking_blocks or [],
             responses_reasoning_item=responses_reasoning_item,
+            responses_output_items=responses_output_items,
             tool_name=tool.name,
             tool_call_id=normalized_tool_call.id,
             tool_call=normalized_tool_call,

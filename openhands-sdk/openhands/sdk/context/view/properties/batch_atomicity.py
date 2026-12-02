@@ -1,6 +1,5 @@
 from collections import defaultdict
 from collections.abc import Sequence
-from itertools import pairwise
 
 from openhands.sdk.context.view.manipulation_indices import ManipulationIndices
 from openhands.sdk.context.view.properties.base import ViewPropertyBase
@@ -61,17 +60,22 @@ class BatchAtomicityProperty(ViewPropertyBase):
             current_view_events
         )
 
-        for index, (left, right) in enumerate(pairwise(current_view_events)):
-            # If the left and right event correspond to action events with the same LLM
-            # response ID, they're part of the same batch. We need to remove the index
-            # between them -- the enumeration index corresponds to the index for `left`,
-            # so we remove `index + 1`.
-            if (
-                isinstance(left, ActionEvent)
-                and isinstance(right, ActionEvent)
-                and left.llm_response_id == right.llm_response_id
-            ):
-                manipulation_indices.remove(index + 1)
+        action_indices_by_response: dict[EventID, list[int]] = defaultdict(list)
+        for index, event in enumerate(current_view_events):
+            if isinstance(event, ActionEvent):
+                action_indices_by_response[event.llm_response_id].append(index)
+
+        for action_indices in action_indices_by_response.values():
+            if len(action_indices) < 2:
+                continue
+
+            # Observations can be interleaved between sibling actions when one call is
+            # rejected before the remaining calls execute. Every boundary from the
+            # first action through the last action is therefore inside the batch, even
+            # when the neighboring events are not both ActionEvents.
+            manipulation_indices.difference_update(
+                range(action_indices[0] + 1, action_indices[-1] + 1)
+            )
 
         return manipulation_indices
 
