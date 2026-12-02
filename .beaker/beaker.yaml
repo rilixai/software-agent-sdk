@@ -8,6 +8,7 @@ config_defaults:
     verifier_votes: 1
 integrations:
   openhands-multiverse:
+    agent_key: openhands-multiverse
     entrypoint: beaker_integration:integration
     package_import_root: .beaker
     source_dir: .
