@@ -44,6 +44,23 @@ _SCOREABLE_MARKERS = (
     "content_filter",
     "policy",
 )
+_SUBPROCESS_STREAM_LIMIT = 1024 * 1024  # 1 MiB chunk buffer; _readline_unbounded removes any line-length cap.
+
+
+async def _readline_unbounded(stream: asyncio.StreamReader) -> bytes:
+    """Read one newline-delimited line from an asyncio StreamReader with no line-length limit."""
+    chunks: list[bytes] = []
+    while True:
+        try:
+            chunk = await stream.readuntil(b"\n")
+        except asyncio.IncompleteReadError as exc:
+            chunks.append(exc.partial)
+            return b"".join(chunks)
+        except asyncio.LimitOverrunError as exc:
+            chunks.append(await stream.readexactly(exc.consumed))
+        else:
+            chunks.append(chunk)
+            return b"".join(chunks)
 
 
 class OpenHandsCandidateSession:
@@ -100,6 +117,7 @@ class OpenHandsCandidateSession:
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=self._stderr_fh,
+            limit=_SUBPROCESS_STREAM_LIMIT,
             start_new_session=True,
         )
         init_payload = {
@@ -178,7 +196,7 @@ class OpenHandsCandidateSession:
         self._proc.stdin.write(encoded)
         await self._proc.stdin.drain()
         try:
-            line = await asyncio.wait_for(self._proc.stdout.readline(), timeout=timeout)
+            line = await asyncio.wait_for(_readline_unbounded(self._proc.stdout), timeout=timeout)
         except TimeoutError as exc:
             await self.close()
             raise RetryableCaseError(f"OpenHands turn exceeded {timeout:.0f}s timeout") from exc
