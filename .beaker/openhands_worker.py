@@ -183,6 +183,7 @@ def main() -> None:
                 from openhands.sdk import Agent, AgentContext, Conversation, LLM
                 from openhands.sdk.context.condenser import LLMSummarizingCondenser
                 from openhands.sdk.event.llm_convertible.action import ActionEvent
+                from openhands.sdk.llm.utils.model_features import get_features
                 from openhands.sdk.tool.builtins.finish import FinishAction
 
                 provider = str(req["provider"])
@@ -209,6 +210,8 @@ def main() -> None:
                 if omit_temperature:
                     llm_kwargs["temperature"] = None
                     llm_kwargs["drop_params"] = True
+                if get_features(litellm_model).supports_reasoning_effort:
+                    llm_kwargs["reasoning_effort"] = "high"
 
                 llm = LLM(**llm_kwargs)
                 condenser = LLMSummarizingCondenser(llm=llm)
