@@ -11,7 +11,11 @@ UV_PROJECT_ENVIRONMENT=.beaker/.venv uv sync --python 3.12 --group dev
 
 ## Model Switching
 
-All three models default to `openai:gpt-6-luna` and can be overridden from the Beaker UI or launch config with zero code changes:
-- **Agent rollout model**: Beaker UI model selector (`runtime.model`) or `extra.agent_model`
-- **Verifier (`scorer_model`)**: `scorer_model` in Beaker run config
-- **User simulator (`MT` / `MTIF`)**: `extra.user_simulator_model`
+Default model roles are pinned in `.beaker/beaker.yaml` and support multi-provider comparisons (OpenAI, Anthropic, Google Gemini, OpenRouter):
+- **Agent rollout model**: defaults to `openai:gpt-6-luna`; override per run via the Beaker UI model selector (`runtime.model`), `--optimization-model PROVIDER:MODEL`, or `extra.agent_model`
+- **Verifier (`scorer_model`)**: pinned in `.beaker/beaker.yaml` (`integrations.openhands-multiverse.scorer_model`) to `google:gemini-3.1-pro-preview`
+- **User simulator (`MT` / `MTIF`)**: defaults to `google:gemini-3.6-flash`; override via `extra.user_simulator_model`
+
+## Optimization Guardrails
+
+Pass `.beaker/OPTIMIZATION_INSTRUCTIONS.md` on every optimization run (`--instructions-file .beaker/OPTIMIZATION_INSTRUCTIONS.md` or paste into the Beaker UI "Experiment instructions" box) to enforce strict anti-hardcoding and generalizability rules.

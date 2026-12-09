@@ -1,4 +1,31 @@
-"""Optimize OpenHands software-agent-sdk against MultiVerse v1.1.0 on Beaker."""
+"""Optimize OpenHands software-agent-sdk against MultiVerse v1.1.0 on Beaker.
+
+CRITICAL OPTIMIZATION & GENERALIZABILITY INVARIANTS
+===================================================
+Every candidate patch MUST improve OpenHands as a general-purpose MCP/tool-use
+agent harness across unseen environments, domains, and tasks.
+
+STRICTLY FORBIDDEN (automatic disqualification / benchmark contamination):
+1. NO MultiVerse-specific mock service names, tool names, or domain identifiers
+   (for example: ``shopster_*``, ``gridwell_*``, ``zira_*``, ``paystream_*``,
+   ``helpdesk_*``, ``crm_*``, ``ticketing_*``, or any specific benchmark tool
+   prefix, schema field name, API route, or entity name).
+2. NO task IDs, prompt substrings, query keywords, expected answers, simulated
+   user phrases, simulated dates, or dataset-specific constants/heuristics.
+3. NO evaluation-seam edits or capability bypasses: ``.beaker/`` is immutable
+   and outside ``targets``. Do NOT attempt to re-enable shell/bash/filesystem
+   tools, override model/reasoning/budget limits, tamper with ``FinishTool``
+   scoring semantics, or inspect host environment / server control ports.
+
+ALLOWED & ENCOURAGED GENERALIZABLE HARNESS IMPROVEMENTS (inside ``targets``):
+- General system prompt / tool-use discipline, schema validation feedback, and
+  structured error recovery in ``openhands-sdk/openhands/sdk`` and
+  ``openhands-tools/openhands/tools``.
+- General MCP tool argument coercion/sanitization, parallel tool-call batching,
+  and clearer tool-observation formatting.
+- General context condensation, long-horizon memory management, stuck-loop
+  detection/recovery, and multi-turn conversation state hygiene.
+"""
 
 from __future__ import annotations
 
@@ -7,6 +34,8 @@ from pathlib import Path
 from beaker import CaseResult, Integration, JsonValue, RolloutRuntime, repository
 
 from beaker_multiverse import (
+    MAX_MODEL_CALLS_ALLOWED,
+    TURN_TIMEOUT_SECONDS,
     MultiVerseCaseInput,
     MultiVerseServerHandle,
     MultiVerseSetup,
@@ -33,6 +62,9 @@ async def run_case(*, case_input: JsonValue, runtime: RolloutRuntime) -> CaseRes
             sse_url=server.sse_url,
             system_prompt=system_prompt,
             model=model,
+            multiverse_root=server.multiverse_root,
+            max_model_calls=MAX_MODEL_CALLS_ALLOWED,
+            turn_timeout_seconds=TURN_TIMEOUT_SECONDS,
         )
         await session.start()
         try:
@@ -43,6 +75,8 @@ async def run_case(*, case_input: JsonValue, runtime: RolloutRuntime) -> CaseRes
                 runtime=runtime,
                 harness_name="openhands",
                 extra=extra,
+                max_model_calls=MAX_MODEL_CALLS_ALLOWED,
+                turn_timeout_seconds=TURN_TIMEOUT_SECONDS,
             )
         finally:
             await session.close()

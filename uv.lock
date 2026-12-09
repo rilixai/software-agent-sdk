@@ -4,13 +4,13 @@ requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'win32'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'win32'",
-    "python_full_version == '3.14.*' and sys_platform == 'win32'",
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform != 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'win32'",
     "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy' and sys_platform != 'win32'",
     "python_full_version >= '3.14' and platform_python_implementation == 'PyPy' and sys_platform != 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'win32'",
-    "python_full_version < '3.13' and sys_platform == 'win32'",
     "python_full_version == '3.13.*' and sys_platform != 'win32'",
+    "python_full_version < '3.13' and sys_platform == 'win32'",
     "python_full_version < '3.13' and sys_platform != 'win32'",
 ]
 
@@ -277,7 +277,7 @@ wheels = [
 [[package]]
 name = "beaker-multiverse"
 version = "0.1.0"
-source = { url = "https://github.com/rilixai/beaker-multiverse/archive/5ccd749c4683b9ae504781f8f14f9d9dbced614e.tar.gz" }
+source = { url = "https://github.com/rilixai/beaker-multiverse/archive/3175fb9b6ca2e7b9f2ae6cf9c3dc25a40ba2adcc.tar.gz" }
 dependencies = [
     { name = "aiohttp" },
     { name = "anthropic" },
@@ -346,7 +346,7 @@ dependencies = [
     { name = "wcmatch" },
     { name = "whoosh" },
 ]
-sdist = { hash = "sha256:b1f926163ab642d2bee9a3c61ff865d7317964a04f14d65be4124265fc7b3c17" }
+sdist = { hash = "sha256:b3e9e9ac1c9fe1378f938aee6f29fe2883e52cc76d2b57be4fe08bdf2206137a" }
 
 [package.metadata]
 requires-dist = [
@@ -3284,7 +3284,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "agent-client-protocol", specifier = "==0.11.1" },
-    { name = "beaker-multiverse", url = "https://github.com/rilixai/beaker-multiverse/archive/5ccd749c4683b9ae504781f8f14f9d9dbced614e.tar.gz" },
+    { name = "beaker-multiverse", url = "https://github.com/rilixai/beaker-multiverse/archive/3175fb9b6ca2e7b9f2ae6cf9c3dc25a40ba2adcc.tar.gz" },
     { name = "deprecation", specifier = ">=2.1.0" },
     { name = "fakeredis", extras = ["lua"], specifier = ">=2.32.1" },
     { name = "fastmcp", specifier = ">=3.0.0" },
