@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import signal
 import sys
 import tempfile
 from collections.abc import Mapping
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -29,9 +31,48 @@ from beaker_multiverse.models import (
     provider_api_key,
     provider_base_url,
 )
+from beaker_multiverse.runtime import add_multiverse_to_syspath
 from beaker_multiverse.tracing import NormalizedModelCall, NormalizedToolCall
 
 _SUBPROCESS_STREAM_LIMIT = 1024 * 1024  # 1 MiB chunk buffer; _readline_unbounded removes any line-length cap.
+_CURRENT_DATETIME_RE = re.compile(
+    r"(?m)^[ \t]*/// CURRENT DATETIME ///[ \t]*\r?\n"
+    r"[ \t]*([^\r\n]+?)[ \t]*$"
+)
+
+
+def extract_simulation_datetime(
+    global_context_variables: str | None,
+    *,
+    multiverse_root: Path | None = None,
+) -> str | None:
+    """Extract the task's frozen local ISO datetime from MultiVerse global context.
+
+    Delegates to ``multiverse.tool_server.simulation_time.extract_simulation_local_datetime``
+    when available, with an identical ISO regex fallback if MultiVerse is not on ``sys.path``.
+    Returns ``None`` when absent so ``AgentContext`` never leaks host wall-clock time.
+    """
+    if not isinstance(global_context_variables, str) or not global_context_variables.strip():
+        return None
+    try:
+        add_multiverse_to_syspath(multiverse_root)
+        from multiverse.tool_server.simulation_time import extract_simulation_local_datetime
+
+        sim_dt = extract_simulation_local_datetime(global_context_variables)
+        if isinstance(sim_dt, str) and sim_dt.strip():
+            return sim_dt.strip()
+        return None
+    except Exception:  # noqa: BLE001
+        pass
+
+    matches = list(_CURRENT_DATETIME_RE.finditer(global_context_variables))
+    if len(matches) != 1:
+        return None
+    candidate = matches[0].group(1).strip()
+    try:
+        return datetime.fromisoformat(candidate.replace("Z", "+00:00")).isoformat()
+    except ValueError:
+        return None
 
 _OPENHANDS_SCOREABLE_ERROR_TYPES: dict[str, str] = {
     "LLMContextWindowExceedError": "context_window",
@@ -177,6 +218,7 @@ class OpenHandsCandidateSession:
         sse_url: str,
         system_prompt: str,
         model: ModelSelection,
+        current_datetime: str | None = None,
         multiverse_root: Path | None = None,
         max_model_calls: int = MAX_MODEL_CALLS_ALLOWED,
         turn_timeout_seconds: float = TURN_TIMEOUT_SECONDS,
@@ -186,6 +228,11 @@ class OpenHandsCandidateSession:
         self.candidate_root = candidate_root
         self.sse_url = sse_url
         self.system_prompt = system_prompt
+        self.current_datetime = (
+            current_datetime.strip()
+            if isinstance(current_datetime, str) and current_datetime.strip()
+            else None
+        )
         self.model = model
         self.multiverse_root = multiverse_root
         self.max_model_calls = max_model_calls
@@ -194,6 +241,7 @@ class OpenHandsCandidateSession:
         self.abort_grace_seconds = abort_grace_seconds
         # Updated before every ST/MT turn by beaker_multiverse.conversation.run_multiverse_episode.
         self.remaining_model_calls: int = max_model_calls
+        self.worker_ready_info: dict[str, Any] = {}
         self._cumulative_model_calls: int = 0
         self._temp_dir: tempfile.TemporaryDirectory[str] | None = None
         self._proc: asyncio.subprocess.Process | None = None
@@ -250,6 +298,7 @@ class OpenHandsCandidateSession:
             "llm_config": llm_config,
             "sse_url": self.sse_url,
             "system_prompt": self.system_prompt,
+            "current_datetime": self.current_datetime,
             "workspace": str(workspace),
             "max_model_calls": self.max_model_calls,
             "multiverse_root": str(self.multiverse_root) if self.multiverse_root else None,
@@ -265,6 +314,7 @@ class OpenHandsCandidateSession:
                 f"OpenHands worker failed to initialize: {reply.get('error')} "
                 f"{self._stderr_tail()}"
             )
+        self.worker_ready_info = dict(reply)
 
     async def send_turn(self, user_message: str, *, turn_index: int) -> TurnOutcome:
         if self.max_model_calls > 0 and self._cumulative_model_calls >= self.max_model_calls:

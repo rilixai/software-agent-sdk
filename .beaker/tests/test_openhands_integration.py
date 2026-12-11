@@ -6,6 +6,7 @@ import asyncio
 import json
 import sys
 import textwrap
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -25,11 +26,25 @@ for _p in (
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from beaker import RetryableCaseError
+import beaker.tracing as beaker_tracing
+from beaker import CaseResult, RetryableCaseError
+from beaker.sdk.integration import (
+    PinnedDatasetInfo,
+    RolloutRuntime,
+    SetupRuntime,
+    validate_integration,
+)
+from beaker_multiverse.data import MultiVerseCaseInput, MultiVerseExpected, MultiVerseRow
 from beaker_multiverse.errors import MAX_MODEL_CALLS_ALLOWED, SCOREABLE_TERMINATION_REASONS
-from beaker_multiverse.models import ModelSelection, parse_model_spec, provider_base_url
-from openhands.sdk import LLM, Agent
+from beaker_multiverse.models import (
+    DEFAULT_MODEL,
+    ModelSelection,
+    parse_model_spec,
+    provider_base_url,
+)
+from openhands.sdk import LLM, Agent, AgentContext
 from openhands.sdk.context.condenser import LLMSummarizingCondenser
+from openhands.sdk.context.prompts.sections.dynamic import DateTimeSection
 from openhands.sdk.conversation.exceptions import ConversationRunError
 from openhands.sdk.conversation.state import ConversationExecutionStatus
 from openhands.sdk.event.condenser import Condensation
@@ -54,6 +69,7 @@ from openhands_runner import (
     OpenHandsCandidateSession,
     _parse_model_calls,
     classify_worker_error,
+    extract_simulation_datetime,
 )
 from openhands_worker import (
     ModelCallTracker,
@@ -892,10 +908,12 @@ async def test_runner_cumulative_budget_across_multiturn_sessions(tmp_path: Path
     ],
 )
 async def test_real_worker_subprocess_init_and_close(model_spec: str) -> None:
+    sim_dt = "2026-02-09T04:23:00-06:00"
     session = OpenHandsCandidateSession(
         candidate_root=REPO_ROOT,
         sse_url="http://127.0.0.1:9/sse",
-        system_prompt="You are a helpful assistant.",
+        system_prompt=f"You are a helpful assistant.\n/// CURRENT DATETIME ///\n{sim_dt}",
+        current_datetime=sim_dt,
         model=parse_model_spec(model_spec),
         max_model_calls=320,
     )
@@ -903,6 +921,363 @@ async def test_real_worker_subprocess_init_and_close(model_spec: str) -> None:
     try:
         assert session._proc is not None
         assert session._proc.returncode is None
+        assert session.worker_ready_info["current_datetime"] == sim_dt
     finally:
         await session.close()
     assert session._proc is None
+
+
+@pytest.mark.asyncio
+async def test_real_worker_subprocess_init_without_datetime_never_leaks_host_clock() -> None:
+    session = OpenHandsCandidateSession(
+        candidate_root=REPO_ROOT,
+        sse_url="http://127.0.0.1:9/sse",
+        system_prompt="",
+        current_datetime=None,
+        model=parse_model_spec("openrouter:deepseek/deepseek-v4.1-flash-1017"),
+        max_model_calls=320,
+    )
+    await session.start()
+    try:
+        assert session._proc is not None
+        assert session._proc.returncode is None
+        assert session.worker_ready_info["current_datetime"] is None
+    finally:
+        await session.close()
+    assert session._proc is None
+
+
+# ---------------------------------------------------------------------------
+# 6. Bug 1 regression: simulated datetime parity (ctx.now / DateTimeSection)
+# ---------------------------------------------------------------------------
+
+
+def test_extract_simulation_datetime_from_multiverse_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gcv = (
+        "/// USER PROFILE ///\nName: Alice\n\n"
+        "/// CURRENT DATETIME ///\n2026-02-09T04:23:00-06:00\n"
+    )
+    assert extract_simulation_datetime(gcv) == "2026-02-09T04:23:00-06:00"
+    assert (
+        extract_simulation_datetime("/// CURRENT DATETIME ///\n2026-02-09T10:23:00Z\n")
+        == "2026-02-09T10:23:00+00:00"
+    )
+    assert extract_simulation_datetime("No datetime block here") is None
+    assert extract_simulation_datetime("") is None
+    assert extract_simulation_datetime(None) is None
+
+    # Also verify fallback ISO regex path if multiverse.tool_server is unavailable.
+    def _boom(_root: Any = None) -> None:
+        raise ImportError("multiverse unavailable")
+
+    monkeypatch.setattr("openhands_runner.add_multiverse_to_syspath", _boom)
+    assert extract_simulation_datetime(gcv) == "2026-02-09T04:23:00-06:00"
+    assert extract_simulation_datetime("No datetime block here") is None
+
+
+def test_agent_context_datetime_section_uses_simulated_time_never_host_clock() -> None:
+    sim_dt = "2026-02-09T04:23:00-06:00"
+    host_today = datetime.now().astimezone().strftime("%Y-%m-%d")
+    host_ym = datetime.now().astimezone().strftime("%Y-%m")
+    assert sim_dt[:10] != host_today
+
+    sel = parse_model_spec("openrouter:deepseek/deepseek-v4.1-flash-1017")
+    llm = LLM(
+        **build_worker_llm_kwargs(
+            provider=sel.provider,
+            model_id=sel.model_id,
+            litellm_model=sel.litellm_model,
+            api_key="or-test",
+        )
+    )
+    ac = AgentContext(
+        system_message_suffix=f"/// CURRENT DATETIME ///\n{sim_dt}",
+        current_datetime=sim_dt,
+        skills=[],
+        load_user_skills=False,
+        load_public_skills=False,
+    )
+    assert ac.get_formatted_datetime() == sim_dt
+
+    agent = Agent(
+        llm=llm,
+        tools=[],
+        include_default_tools=["FinishTool"],
+        agent_context=ac,
+    )
+    ctx = agent._build_prompt_context()
+    sec = DateTimeSection()
+    assert ctx.now == sim_dt
+    assert sec.guard(ctx) is True
+    rendered = sec.render(ctx)
+    assert rendered == (
+        "<CURRENT_DATETIME>\n"
+        f"The current date and time is: {sim_dt}\n"
+        "</CURRENT_DATETIME>"
+    )
+    assert agent.dynamic_context is not None
+    assert f"The current date and time is: {sim_dt}" in agent.dynamic_context
+    assert host_today not in agent.dynamic_context
+    assert host_ym not in agent.dynamic_context
+    assert host_today not in agent.static_system_message
+
+    # When current_datetime=None (task has no simulated datetime), DateTimeSection must
+    # stay disabled rather than leaking host wall-clock time via default_factory.
+    ac_none = AgentContext(
+        system_message_suffix="General instructions without date",
+        current_datetime=None,
+        skills=[],
+        load_user_skills=False,
+        load_public_skills=False,
+    )
+    assert ac_none.get_formatted_datetime() is None
+    agent_none = Agent(
+        llm=llm,
+        tools=[],
+        include_default_tools=["FinishTool"],
+        agent_context=ac_none,
+    )
+    ctx_none = agent_none._build_prompt_context()
+    assert ctx_none.now is None
+    assert sec.guard(ctx_none) is False
+    assert agent_none.dynamic_context == "General instructions without date"
+    assert host_today not in (agent_none.dynamic_context or "")
+
+
+# ---------------------------------------------------------------------------
+# 7. Bug 2 regression: SetupRuntime.config forwarding to real RolloutRuntime
+# ---------------------------------------------------------------------------
+
+
+def _sample_multiverse_row(*, sim_dt: str = "2026-02-09T04:23:00-06:00") -> MultiVerseRow:
+    gcv = f"/// CURRENT DATETIME ///\n{sim_dt}\n"
+    task_input = MultiVerseCaseInput(
+        task_id="sample-001",
+        setting="ST",
+        query="List open invoices.",
+        available_services=["billing"],
+        setup_code="",
+        global_context_variables=gcv,
+    )
+    expected = MultiVerseExpected(
+        task_id="sample-001",
+        setting="ST",
+        query="List open invoices.",
+        available_services=["billing"],
+        setup_code="",
+        global_context_variables=gcv,
+    )
+    return MultiVerseRow(
+        task_id="sample-001",
+        setting="ST",
+        task_input=task_input,
+        expected=expected,
+    )
+
+
+def test_integration_validates_with_custom_setup() -> None:
+    validate_integration(beaker_integration.integration)
+    assert beaker_integration.integration.run_setup is beaker_integration.OpenHandsMultiVerseSetup
+
+
+@pytest.mark.asyncio
+async def test_setup_forwards_config_defaults_extra_to_real_rollout_runtime_and_run_case(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """End-to-end SetupRuntime -> Case.input (JSON) -> real RolloutRuntime -> run_case."""
+    yaml_cfg = yaml.safe_load((BEAKER_DIR / "beaker.yaml").read_text(encoding="utf-8"))
+    yaml_extra = dict(yaml_cfg["config_defaults"]["extra"])
+    assert yaml_extra["agent_model"] == "openrouter:deepseek/deepseek-v4.1-flash-1017"
+    run_extra = {**yaml_extra, "verifier_votes": 3}
+
+    dataset = PinnedDatasetInfo(
+        name="multiverse-v1.1.0-full-pilot",
+        revision="rev-test",
+        split_row_counts={"train": 40, "test": 40},
+    )
+    setup_runtime = SetupRuntime(
+        run_id="run-config-test",
+        config=run_extra,
+        dataset=dataset,
+        _case_files_provider=lambda _cid: tmp_path,
+    )
+    row = _sample_multiverse_row(sim_dt="2026-02-09T04:23:00-06:00")
+    setup = beaker_integration.OpenHandsMultiVerseSetup()
+    cases = [c async for c in setup.load_cases(row, runtime=setup_runtime)]
+    assert len(cases) == 1
+    case = cases[0]
+
+    # Simulate controller -> remote Modal worker JSON serialization boundary.
+    wire_case_input = json.loads(json.dumps(case.input))
+    assert wire_case_input[beaker_integration._RUN_CONFIG_INPUT_KEY] == run_extra
+    # Ensure MultiVerseCaseInput still validates cleanly even if passed directly.
+    assert MultiVerseCaseInput.model_validate(wire_case_input).task_id == "sample-001"
+
+    captured: list[dict[str, Any]] = []
+
+    class _FakeServerHandle:
+        def __init__(self, task: MultiVerseCaseInput, *, action_model: str) -> None:
+            self.task = task
+            self.action_model = action_model
+            self.sse_url = "http://127.0.0.1:9999/sse"
+            self.multiverse_root = None
+
+        async def __aenter__(self) -> _FakeServerHandle:
+            return self
+
+        async def __aexit__(self, *_exc: Any) -> None:
+            return None
+
+    class _FakeSession:
+        def __init__(self, **kwargs: Any) -> None:
+            self.kwargs = kwargs
+
+        async def start(self) -> None:
+            return None
+
+        async def close(self) -> None:
+            return None
+
+    async def _fake_run_episode(**kwargs: Any) -> CaseResult:
+        captured.append(
+            {
+                "task": kwargs["task"],
+                "server_action_model": kwargs["server"].action_model,
+                "session_kwargs": kwargs["session"].kwargs,
+                "extra": dict(kwargs["extra"]),
+            }
+        )
+        return CaseResult(
+            output={
+                "model": kwargs["session"].kwargs["model"].canonical,
+                "verifier_votes": int(kwargs["extra"].get("verifier_votes", 1)),
+            },
+            output_kind="record",
+            context={},
+        )
+
+    monkeypatch.setattr(
+        beaker_integration,
+        "build_multiverse_prompts",
+        lambda task, *, model_name: (f"sys:{model_name}", task.query),
+    )
+    monkeypatch.setattr(beaker_integration, "MultiVerseServerHandle", _FakeServerHandle)
+    monkeypatch.setattr(beaker_integration, "OpenHandsCandidateSession", _FakeSession)
+    monkeypatch.setattr(beaker_integration, "run_multiverse_episode", _fake_run_episode)
+
+    async with beaker_tracing.local_capture() as trace:
+        # 1. Real RolloutRuntime with model=None (NO .config attribute!): must honor extra.
+        real_runtime = RolloutRuntime(case_files_dir=tmp_path, trace=trace, model=None)
+        assert not hasattr(real_runtime, "config")
+
+        res1 = await beaker_integration.run_case(case_input=wire_case_input, runtime=real_runtime)
+        assert res1.output == {
+            "model": "openrouter:deepseek/deepseek-v4.1-flash-1017",
+            "verifier_votes": 3,
+        }
+        # Confirm case_input was NOT mutated in-place (critical for RetryableCaseError retries).
+        assert wire_case_input[beaker_integration._RUN_CONFIG_INPUT_KEY] == run_extra
+        res_retry = await beaker_integration.run_case(
+            case_input=wire_case_input, runtime=real_runtime
+        )
+        assert res_retry.output == res1.output
+
+        assert len(captured) == 2
+        first = captured[0]
+        assert first["server_action_model"] == "openrouter:deepseek/deepseek-v4.1-flash-1017"
+        assert (
+            first["session_kwargs"]["model"]
+            == parse_model_spec("openrouter:deepseek/deepseek-v4.1-flash-1017")
+        )
+        assert first["session_kwargs"]["current_datetime"] == "2026-02-09T04:23:00-06:00"
+        assert first["extra"] == run_extra
+
+        # 2. Real RolloutRuntime with explicit runtime.model: must override extra["agent_model"]
+        # while still forwarding user_simulator_model and verifier_votes.
+        override_runtime = RolloutRuntime(
+            case_files_dir=tmp_path,
+            trace=trace,
+            model="openai:gpt-6-luna",
+        )
+        assert not hasattr(override_runtime, "config")
+        res_override = await beaker_integration.run_case(
+            case_input=wire_case_input, runtime=override_runtime
+        )
+        assert res_override.output == {
+            "model": "openai:gpt-6-luna",
+            "verifier_votes": 3,
+        }
+        third = captured[2]
+        assert third["server_action_model"] == "openai:gpt-6-luna"
+        assert third["session_kwargs"]["model"] == parse_model_spec("openai:gpt-6-luna")
+        assert third["extra"]["user_simulator_model"] == "google:gemini-3.6-flash"
+        assert third["extra"]["verifier_votes"] == 3
+
+        # 3. Partial SetupRuntime.config override (e.g. --config '{"extra": {"verifier_votes": 5}}')
+        # preserves agent_model and user_simulator_model from .beaker/beaker.yaml.
+        partial_setup_runtime = SetupRuntime(
+            run_id="run-partial-config",
+            config={"verifier_votes": 5},
+            dataset=dataset,
+            _case_files_provider=lambda _cid: tmp_path,
+        )
+        partial_cases = [c async for c in setup.load_cases(row, runtime=partial_setup_runtime)]
+        partial_wire_input = json.loads(json.dumps(partial_cases[0].input))
+        res_partial = await beaker_integration.run_case(
+            case_input=partial_wire_input, runtime=real_runtime
+        )
+        assert res_partial.output == {
+            "model": "openrouter:deepseek/deepseek-v4.1-flash-1017",
+            "verifier_votes": 5,
+        }
+        assert captured[3]["extra"]["user_simulator_model"] == "google:gemini-3.6-flash"
+
+        # 4. Per-run SetupRuntime.config agent_model override beats beaker.yaml default.
+        alt_setup_runtime = SetupRuntime(
+            run_id="run-alt-extra-model",
+            config={"agent_model": "anthropic:claude-opus-5-5"},
+            dataset=dataset,
+            _case_files_provider=lambda _cid: tmp_path,
+        )
+        alt_cases = [c async for c in setup.load_cases(row, runtime=alt_setup_runtime)]
+        alt_wire_input = json.loads(json.dumps(alt_cases[0].input))
+        res_alt = await beaker_integration.run_case(
+            case_input=alt_wire_input, runtime=real_runtime
+        )
+        assert res_alt.output == {
+            "model": "anthropic:claude-opus-5-5",
+            "verifier_votes": 1,
+        }
+
+        # 5. Explicit agent_model=None in SetupRuntime.config clears yaml default and falls back
+        # to beaker_multiverse.models.DEFAULT_MODEL.
+        cleared_setup_runtime = SetupRuntime(
+            run_id="run-cleared-model",
+            config={"agent_model": None},
+            dataset=dataset,
+            _case_files_provider=lambda _cid: tmp_path,
+        )
+        cleared_cases = [c async for c in setup.load_cases(row, runtime=cleared_setup_runtime)]
+        cleared_wire_input = json.loads(json.dumps(cleared_cases[0].input))
+        res_cleared = await beaker_integration.run_case(
+            case_input=cleared_wire_input, runtime=real_runtime
+        )
+        assert res_cleared.output == {
+            "model": parse_model_spec(DEFAULT_MODEL).canonical,
+            "verifier_votes": 1,
+        }
+
+        # 6. Prove SetupRuntime.config forwarding works purely via Case.input even when
+        # .beaker/beaker.yaml is absent inside a remote worker sandbox.
+        monkeypatch.setattr(beaker_integration, "_load_beaker_yaml_extra", lambda: {})
+        res_no_yaml = await beaker_integration.run_case(
+            case_input=wire_case_input, runtime=real_runtime
+        )
+        assert res_no_yaml.output == {
+            "model": "openrouter:deepseek/deepseek-v4.1-flash-1017",
+            "verifier_votes": 3,
+        }
+        assert captured[-1]["extra"] == run_extra

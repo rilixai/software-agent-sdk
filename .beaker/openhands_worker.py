@@ -772,6 +772,12 @@ def main() -> None:
                 base_url = req.get("base_url")
                 sse_url = str(req["sse_url"])
                 system_prompt = str(req.get("system_prompt") or "")
+                raw_current_datetime = req.get("current_datetime")
+                current_datetime = (
+                    raw_current_datetime.strip()
+                    if isinstance(raw_current_datetime, str) and raw_current_datetime.strip()
+                    else None
+                )
                 workspace = str(req["workspace"])
                 max_model_calls = int(req.get("max_model_calls", MAX_MODEL_CALLS_ALLOWED))
                 llm_config = req.get("llm_config")
@@ -792,15 +798,15 @@ def main() -> None:
                 # Share the exact same observed LLM instance with the condenser so
                 # compaction calls share accounting and count toward the 320-call cap.
                 condenser = LLMSummarizingCondenser(llm=llm)
-                agent_context = (
-                    AgentContext(
-                        system_message_suffix=system_prompt,
-                        skills=[],
-                        load_user_skills=False,
-                        load_public_skills=False,
-                    )
-                    if system_prompt
-                    else None
+                # Always set current_datetime explicitly (to the task's simulated local
+                # datetime or None) so AgentContext's default_factory never leaks real
+                # host wall-clock time into <CURRENT_DATETIME> / ctx.now.
+                agent_context = AgentContext(
+                    system_message_suffix=system_prompt or None,
+                    current_datetime=current_datetime,
+                    skills=[],
+                    load_user_skills=False,
+                    load_public_skills=False,
                 )
                 agent = Agent(
                     llm=llm,
@@ -814,7 +820,7 @@ def main() -> None:
                         }
                     },
                     condenser=condenser,
-                    **({"agent_context": agent_context} if agent_context is not None else {}),
+                    agent_context=agent_context,
                 )
 
                 def _on_event(ev: Any) -> None:
@@ -855,6 +861,7 @@ def main() -> None:
                         "type": "ready",
                         "sdk_file": getattr(Agent, "__module__", ""),
                         "uses_responses_api": bool(llm.uses_responses_api()),
+                        "current_datetime": agent_context.get_formatted_datetime(),
                     }
                 )
             except Exception as exc:  # noqa: BLE001
