@@ -4,7 +4,7 @@ default_integration: openhands-multiverse
 config_defaults:
   max_concurrency: 6
   extra:
-    agent_model: openai:gpt-6-luna
+    agent_model: openrouter:deepseek/deepseek-v4.1-flash-1017
     user_simulator_model: google:gemini-3.6-flash
     verifier_votes: 1
 integrations:

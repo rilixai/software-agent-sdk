@@ -12,7 +12,7 @@ UV_PROJECT_ENVIRONMENT=.beaker/.venv uv sync --python 3.12 --group dev
 ## Model Switching
 
 Default model roles are pinned in `.beaker/beaker.yaml` and support multi-provider comparisons (OpenAI, Anthropic, Google Gemini, OpenRouter):
-- **Agent rollout model**: defaults to `openai:gpt-6-luna`; override per run via the Beaker UI model selector (`runtime.model`), `--optimization-model PROVIDER:MODEL`, or `extra.agent_model`
+- **Agent rollout model**: defaults to `openrouter:deepseek/deepseek-v4.1-flash-1017`; override per run via the Beaker UI model selector (`runtime.model`), `--optimization-model PROVIDER:MODEL`, or `extra.agent_model`
 - **Verifier (`scorer_model`)**: pinned in `.beaker/beaker.yaml` (`integrations.openhands-multiverse.scorer_model`) to `google:gemini-3.1-pro-preview`
 - **User simulator (`MT` / `MTIF`)**: defaults to `google:gemini-3.6-flash`; override via `extra.user_simulator_model`
 

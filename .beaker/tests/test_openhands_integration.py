@@ -10,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 import yaml
 
@@ -26,7 +27,7 @@ for _p in (
 
 from beaker import RetryableCaseError
 from beaker_multiverse.errors import MAX_MODEL_CALLS_ALLOWED, SCOREABLE_TERMINATION_REASONS
-from beaker_multiverse.models import ModelSelection, parse_model_spec
+from beaker_multiverse.models import ModelSelection, parse_model_spec, provider_base_url
 from openhands.sdk import LLM, Agent
 from openhands.sdk.context.condenser import LLMSummarizingCondenser
 from openhands.sdk.conversation.exceptions import ConversationRunError
@@ -40,12 +41,13 @@ from openhands.sdk.event.llm_convertible.observation import (
     ObservationEvent,
     UserRejectObservation,
 )
+from openhands.sdk.llm.llm import LLMCallContext
 from openhands.sdk.llm.message import Message, MessageToolCall, TextContent
 from openhands.sdk.llm.options.chat_options import select_chat_options
 from openhands.sdk.llm.options.responses_options import select_responses_options
 from openhands.sdk.llm.utils.metrics import ResponseLatency, TokenUsage
 from openhands.sdk.mcp.definition import MCPToolObservation
-from openhands.sdk.tool.builtins.finish import FinishAction
+from openhands.sdk.tool.builtins.finish import FinishAction, FinishTool
 
 import beaker_integration
 from openhands_runner import (
@@ -71,7 +73,7 @@ from openhands_worker import (
 def test_beaker_yaml_model_defaults() -> None:
     cfg = yaml.safe_load((BEAKER_DIR / "beaker.yaml").read_text(encoding="utf-8"))
     extra = cfg["config_defaults"]["extra"]
-    assert extra["agent_model"] == "openai:gpt-6-luna"
+    assert extra["agent_model"] == "openrouter:deepseek/deepseek-v4.1-flash-1017"
     assert extra["user_simulator_model"] == "google:gemini-3.6-flash"
     integration_cfg = cfg["integrations"]["openhands-multiverse"]
     assert integration_cfg["scorer_model"] == "google:gemini-3.1-pro-preview"
@@ -245,8 +247,15 @@ def test_llm_config_google_gemini_native_v1beta_and_reasoning(spec: str) -> None
     assert opts["max_completion_tokens"] == 65_536
 
 
-def test_llm_config_openrouter_deepseek() -> None:
-    sel = parse_model_spec("openrouter:deepseek/deepseek-v4.1-flash")
+@pytest.mark.parametrize(
+    "spec",
+    [
+        "openrouter:deepseek/deepseek-v4.1-flash",
+        "openrouter:deepseek/deepseek-v4.1-flash-1017",
+    ],
+)
+def test_llm_config_openrouter_deepseek(spec: str) -> None:
+    sel = parse_model_spec(spec)
     kwargs = build_worker_llm_kwargs(
         provider=sel.provider,
         model_id=sel.model_id,
@@ -256,6 +265,7 @@ def test_llm_config_openrouter_deepseek() -> None:
     )
     assert kwargs["base_url"] == "https://openrouter.ai/api/v1"
     assert kwargs["reasoning_effort"] == "high"
+    assert kwargs["max_input_tokens"] == 868_928
     assert kwargs["max_output_tokens"] == 131_072
     assert kwargs["capability_overrides"]["supports_reasoning_effort"] is True
 
@@ -264,6 +274,90 @@ def test_llm_config_openrouter_deepseek() -> None:
     opts = select_chat_options(llm, {}, has_tools=True)
     assert opts["reasoning_effort"] == "high"
     assert opts["max_completion_tokens"] == 131_072
+
+
+def test_openrouter_deepseek_v41_flash_1017_wire_url_and_payload(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify exact HTTP URL, headers, and Beaker-proxy-accepted JSON payload on the wire."""
+    sel = parse_model_spec("openrouter:deepseek/deepseek-v4.1-flash-1017")
+    kwargs = build_worker_llm_kwargs(
+        provider=sel.provider,
+        model_id=sel.model_id,
+        litellm_model=sel.litellm_model,
+        api_key="beaker-platform-placeholder-v1",
+        base_url=provider_base_url(sel.provider, env={}),
+    )
+    kwargs["num_retries"] = 1
+    llm = LLM(**kwargs)
+    assert llm.uses_responses_api() is False
+
+    captured: list[tuple[str, dict[str, str], dict[str, Any]]] = []
+
+    def _fake_send(self: httpx.Client, request: httpx.Request, *args: Any, **kwargs: Any) -> Any:
+        captured.append(
+            (
+                str(request.url),
+                {k.lower(): v for k, v in request.headers.items()},
+                json.loads(request.content.decode("utf-8")),
+            )
+        )
+        raise RuntimeError("STOP_WIRE_CAPTURE")
+
+    monkeypatch.setattr(httpx.Client, "send", _fake_send)
+
+    tools = list(FinishTool.create())
+    msgs = [
+        Message(role="system", content=[TextContent(text="System instructions")]),
+        Message(role="user", content=[TextContent(text="Complete the task")]),
+        Message(
+            role="assistant",
+            content=[TextContent(text="Calling finish")],
+            tool_calls=[
+                MessageToolCall(
+                    id="call_1",
+                    name="finish",
+                    arguments='{"message": "done"}',
+                    origin="completion",
+                )
+            ],
+        ),
+        Message(role="tool", name="finish", tool_call_id="call_1", content=[TextContent(text="ok")]),
+    ]
+    ctx = LLMCallContext(prompt_cache_key="conv-1017", session_id="conv-1017")
+    with pytest.raises(Exception, match="STOP_WIRE_CAPTURE"):
+        llm.completion(msgs, tools=tools, call_context=ctx)
+
+    assert len(captured) == 1
+    url, headers, body = captured[0]
+    assert url == "https://openrouter.ai/api/v1/chat/completions"
+    assert headers["authorization"] == "Bearer beaker-platform-placeholder-v1"
+    assert body["model"] == "deepseek/deepseek-v4.1-flash-1017"
+    assert body["max_completion_tokens"] == 131_072
+    assert body["reasoning_effort"] == "high"
+    assert body["usage"] == {"include": True}
+    assert body["prompt_cache_key"] == "conv-1017"
+    assert "max_tokens" not in body
+    assert "temperature" not in body
+    assert "extra_body" not in body
+    assert "api_key" not in body
+    assert "base_url" not in body
+    # DeepSeek uses string content serializer; verify messages & tools are well-formed.
+    assert [m["role"] for m in body["messages"]] == ["system", "user", "assistant", "tool"]
+    assert all(isinstance(m["content"], str) for m in body["messages"])
+    assert body["tools"][0]["function"]["name"] == "finish"
+
+    # Verify shared LLMSummarizingCondenser hits the exact same OpenRouter endpoint & model.
+    captured.clear()
+    condenser = LLMSummarizingCondenser(llm=llm)
+    assert condenser.llm is llm
+    with pytest.raises(Exception, match="STOP_WIRE_CAPTURE"):
+        condenser.llm.completion([Message(role="user", content=[TextContent(text="summarize")])])
+    assert len(captured) == 1
+    cond_url, _, cond_body = captured[0]
+    assert cond_url == "https://openrouter.ai/api/v1/chat/completions"
+    assert cond_body["model"] == "deepseek/deepseek-v4.1-flash-1017"
+    assert cond_body["reasoning_effort"] == "high"
 
 
 def test_resolve_openhands_base_url_normalizes_google_and_openrouter() -> None:
@@ -790,12 +884,19 @@ async def test_runner_cumulative_budget_across_multiturn_sessions(tmp_path: Path
 
 
 @pytest.mark.asyncio
-async def test_real_worker_subprocess_init_and_close() -> None:
+@pytest.mark.parametrize(
+    "model_spec",
+    [
+        "openrouter:deepseek/deepseek-v4.1-flash-1017",
+        "openai:gpt-6-luna",
+    ],
+)
+async def test_real_worker_subprocess_init_and_close(model_spec: str) -> None:
     session = OpenHandsCandidateSession(
         candidate_root=REPO_ROOT,
         sse_url="http://127.0.0.1:9/sse",
         system_prompt="You are a helpful assistant.",
-        model=parse_model_spec("openai:gpt-6-luna"),
+        model=parse_model_spec(model_spec),
         max_model_calls=320,
     )
     await session.start()
