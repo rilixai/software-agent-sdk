@@ -49,11 +49,11 @@ Use this tool when:
 - You have successfully completed the user's requested task
 - You cannot proceed further due to technical limitations or missing information
 
-The message should include:
-- A clear summary of actions taken and their results
-- Any next steps for the user
-- Explanation if you're unable to complete the task
-- Any follow-up questions if more information is needed
+The message is the final user-facing reply. Follow the applicable response
+constraints, including required wording, format, and prohibited content.
+If the instructions require only a completion acknowledgment, provide only that;
+do not add a recap or follow-up offer. Otherwise, briefly report the result,
+or explain the blocker and ask for the specific missing information needed.
 """
 
 
