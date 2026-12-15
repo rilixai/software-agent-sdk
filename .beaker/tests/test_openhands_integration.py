@@ -690,6 +690,80 @@ def test_extract_turn_calls_preserves_order_error_flags_and_per_step_metrics() -
     assert normalized[3].tool_calls[1].is_error is True
 
 
+def test_extract_turn_calls_empty_finish_message_falls_back_to_assistant_text() -> None:
+    """Fix #4a: FinishAction(message='') must not drop accompanying thought/assistant text."""
+    act_finish_empty = ActionEvent(
+        thought=[TextContent(text="Full answer written in thought block.")],
+        action=FinishAction(message=""),
+        tool_name="finish",
+        tool_call_id="call-fin-empty",
+        tool_call=MessageToolCall(
+            id="call-fin-empty",
+            name="finish",
+            arguments=json.dumps({"message": ""}),
+            origin="completion",
+        ),
+        llm_response_id="resp-fin-empty",
+    )
+    final_text, calls = _extract_turn_calls(
+        [act_finish_empty],
+        provider="openai",
+        model_id="gpt-6.1-sol",
+        usage_delta={"input_tokens": 10, "output_tokens": 5, "cached_input_tokens": 0, "cache_write_input_tokens": 0},
+    )
+    assert final_text == "Full answer written in thought block."
+    assert len(calls) == 1
+
+    # Whitespace-only FinishAction.message falls back to prior MessageEvent text.
+    prior_msg = MessageEvent(
+        source="agent",
+        llm_message=Message(role="assistant", content=[TextContent(text="Answer from assistant message.")]),
+        llm_response_id="resp-msg",
+    )
+    act_finish_ws = ActionEvent(
+        thought=[],
+        action=FinishAction(message="   \n  "),
+        tool_name="finish",
+        tool_call_id="call-fin-ws",
+        tool_call=MessageToolCall(
+            id="call-fin-ws",
+            name="finish",
+            arguments=json.dumps({"message": "   \n  "}),
+            origin="completion",
+        ),
+        llm_response_id="resp-fin-ws",
+    )
+    final_ws, _ = _extract_turn_calls(
+        [prior_msg, act_finish_ws],
+        provider="openai",
+        model_id="gpt-6.1-sol",
+        usage_delta={"input_tokens": 10, "output_tokens": 5, "cached_input_tokens": 0, "cache_write_input_tokens": 0},
+    )
+    assert final_ws == "Answer from assistant message."
+
+    # Non-empty FinishAction.message still takes precedence unchanged.
+    act_finish_explicit = ActionEvent(
+        thought=[TextContent(text="Internal summary thought")],
+        action=FinishAction(message="Explicit finish reply."),
+        tool_name="finish",
+        tool_call_id="call-fin-ok",
+        tool_call=MessageToolCall(
+            id="call-fin-ok",
+            name="finish",
+            arguments=json.dumps({"message": "Explicit finish reply."}),
+            origin="completion",
+        ),
+        llm_response_id="resp-fin-ok",
+    )
+    final_explicit, _ = _extract_turn_calls(
+        [prior_msg, act_finish_explicit],
+        provider="openai",
+        model_id="gpt-6.1-sol",
+        usage_delta={"input_tokens": 10, "output_tokens": 5, "cached_input_tokens": 0, "cache_write_input_tokens": 0},
+    )
+    assert final_explicit == "Explicit finish reply."
+
+
 # ---------------------------------------------------------------------------
 # 5. End-to-end async runner watchdog tests (budget abort, timeout, 502 retry)
 # ---------------------------------------------------------------------------

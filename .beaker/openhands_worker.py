@@ -421,7 +421,9 @@ def _extract_turn_calls(
     for idx, ev in enumerate(events):
         if isinstance(ev, ActionEvent):
             if isinstance(getattr(ev, "action", None), FinishAction):
-                finish_text = str(getattr(ev.action, "message", "") or "")
+                raw_msg = str(getattr(ev.action, "message", "") or "")
+                if raw_msg.strip():
+                    finish_text = raw_msg
             raw_resp_id = getattr(ev, "llm_response_id", None)
             resp_id = str(raw_resp_id) if raw_resp_id else None
             key = resp_id or f"action-{idx}"
@@ -445,8 +447,10 @@ def _extract_turn_calls(
                 entries.append(entry)
 
             thought_text = _text_from_content(getattr(ev, "thought", ""))
-            if thought_text.strip() and thought_text not in entry["_thoughts"]:
-                entry["_thoughts"].append(thought_text)
+            if thought_text.strip():
+                if thought_text not in entry["_thoughts"]:
+                    entry["_thoughts"].append(thought_text)
+                last_assistant_text = "\n".join(entry["_thoughts"])
 
             tc_obj = getattr(ev, "tool_call", None)
             tc_name = str(getattr(ev, "tool_name", None) or getattr(tc_obj, "name", "tool"))
@@ -828,7 +832,7 @@ def main() -> None:
                         getattr(ev, "action", None), FinishAction
                     ):
                         msg = str(getattr(ev.action, "message", "") or "")
-                        if msg:
+                        if msg.strip():
                             finish_messages.append(msg)
 
                 conversation = Conversation(
