@@ -420,7 +420,7 @@ requires-dist = [
 
 [[package]]
 name = "beaker-sdk"
-version = "0.6.8"
+version = "0.6.11"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "certifi" },
@@ -429,9 +429,9 @@ dependencies = [
     { name = "pydantic" },
     { name = "pyyaml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/3e/d0/23f5e8557d6e2f1f9a748dd7fdd9eb6c1f698885f5c1af3cb1f64730c310/beaker_sdk-0.6.8.tar.gz", hash = "sha256:d24c01ef7b478ee0a7683873842041ffeb9b302018e0bfbf99583c7fdc080ff3", size = 235154, upload-time = "2026-11-17T01:30:33.372Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/75/f6/b9fb7c2481840a5f20e7fd3b8b528b4d220393cb061be560166e4d950970/beaker_sdk-0.6.11.tar.gz", hash = "sha256:240c3f2eb058013a8f954d1b65ecb88284da548d9ec5551b8e46f31d3a60ba9c", size = 240532, upload-time = "2026-12-09T20:39:03.313Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/7a/8a/a61c8d474ea313c7617efc32360aa0c9e2387d3230ac492d2e86d7f9c939/beaker_sdk-0.6.8-py3-none-any.whl", hash = "sha256:03fccc1304255aca93d2187ae25501aed42f7774c156e2363a38593016435e35", size = 263302, upload-time = "2026-11-17T01:30:31.516Z" },
+    { url = "https://files.pythonhosted.org/packages/34/a3/c943bd8d83410a81fba0b9af7dad61065684c2b9b3af851a10a29e3a4306/beaker_sdk-0.6.11-py3-none-any.whl", hash = "sha256:0b5b1317b461c3dac31259751ca87aad51d722508f0716a695db681813f4c303", size = 269578, upload-time = "2026-12-09T20:39:01.979Z" },
 ]
 
 [package.optional-dependencies]
