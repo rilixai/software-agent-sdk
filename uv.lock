@@ -277,7 +277,7 @@ wheels = [
 [[package]]
 name = "beaker-multiverse"
 version = "0.1.0"
-source = { url = "https://github.com/rilixai/beaker-multiverse/archive/3175fb9b6ca2e7b9f2ae6cf9c3dc25a40ba2adcc.tar.gz" }
+source = { url = "https://github.com/rilixai/beaker-multiverse/archive/5d001ad8917f9c1ee3479bbc9f200cb05c2776e5.tar.gz" }
 dependencies = [
     { name = "aiohttp" },
     { name = "anthropic" },
@@ -346,7 +346,7 @@ dependencies = [
     { name = "wcmatch" },
     { name = "whoosh" },
 ]
-sdist = { hash = "sha256:b3e9e9ac1c9fe1378f938aee6f29fe2883e52cc76d2b57be4fe08bdf2206137a" }
+sdist = { hash = "sha256:c19303b5b19671f5bf1c7b1a165e7a464f917593c9b49e66782e19e2a1df9ace" }
 
 [package.metadata]
 requires-dist = [
@@ -3284,7 +3284,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "agent-client-protocol", specifier = "==0.11.1" },
-    { name = "beaker-multiverse", url = "https://github.com/rilixai/beaker-multiverse/archive/3175fb9b6ca2e7b9f2ae6cf9c3dc25a40ba2adcc.tar.gz" },
+    { name = "beaker-multiverse", url = "https://github.com/rilixai/beaker-multiverse/archive/5d001ad8917f9c1ee3479bbc9f200cb05c2776e5.tar.gz" },
     { name = "deprecation", specifier = ">=2.1.0" },
     { name = "fakeredis", extras = ["lua"], specifier = ">=2.32.1" },
     { name = "fastmcp", specifier = ">=3.0.0" },
