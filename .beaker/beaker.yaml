@@ -16,3 +16,6 @@ integrations:
     scorer_model: google:gemini-3.1-pro-preview
     required_env: []
     environment_base: debian_slim:3.12
+    allowed_hosts:
+      - github.com
+      - codeload.github.com
